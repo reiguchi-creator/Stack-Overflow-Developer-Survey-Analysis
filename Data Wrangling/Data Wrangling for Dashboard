@@ -1,0 +1,76 @@
+# Clean the survey_data_updated.csv for visualization in Looker Studio
+# - Load data
+# - Trim whitespace, standardize delimiters, handle special NA values
+# - Normalize multi-select fields into long form tables
+# - Parse numeric fields and coerce to numbers
+# - Save cleaned wide file and long tables
+
+import pandas as pd
+import numpy as np
+
+# Load
+df = pd.read_csv('survey_data_updated.csv', encoding='utf-8')
+print(df.head())
+
+# Strip whitespace from column names
+df.columns = [c.strip() for c in df.columns]
+
+# Trim whitespace in all string cells
+for col in df.select_dtypes(include=['object']).columns:
+    df[col] = df[col].astype(str).str.strip().replace({'nan': np.nan})
+
+# Standardize missing values in key columns
+na_like = ['NA', 'N/A', 'None', 'null', '']
+for col in df.columns:
+    if df[col].dtype == 'object':
+        df[col] = df[col].replace(na_like, np.nan)
+
+# Ensure ResponseId exists
+if 'ResponseId' not in df.columns:
+    df['ResponseId'] = range(1, len(df) + 1)
+
+# Parse numeric-ish columns
+num_candidates = ['YearsCode', 'YearsCodePro', 'CompTotal', 'ConvertedCompYearly']
+for col in [c for c in num_candidates if c in df.columns]:
+    df[col] = pd.to_numeric(df[col], errors='coerce')
+
+# Helper to normalize multi-select columns
+
+def normalize(df_in, id_col, multi_col, value_name):
+    temp = df_in[[id_col, multi_col]].copy()
+    temp[multi_col] = temp[multi_col].fillna('')
+    temp[multi_col] = temp[multi_col].astype(str)
+    temp = temp.assign(value=temp[multi_col].str.split(';'))
+    temp = temp.explode('value')
+    temp['value'] = temp['value'].str.strip()
+    temp = temp[temp['value'] != '']
+    temp = temp[[id_col, 'value']].rename(columns={'value': value_name})
+    return temp
+
+split_specs = [
+    ('LanguageHaveWorkedWith', 'Language'),
+    ('DatabaseHaveWorkedWith', 'Database'),
+    ('PlatformHaveWorkedWith', 'Platform'),
+    ('WebframeHaveWorkedWith', 'Webframe'),
+    ('LanguageWantToWorkWith', 'LanguageWant'),
+    ('DatabaseWantToWorkWith', 'DatabaseWant'),
+    ('PlatformWantToWorkWith', 'PlatformWant'),
+    ('WebframeWantToWorkWith', 'WebframeWant'),
+]
+
+long_tables = {}
+for col, vname in split_specs:
+    if col in df.columns:
+        long_tables[col] = normalize(df, 'ResponseId', col, vname)
+
+# Save cleaned wide
+wide_clean = 'survey_data_clean_wide.csv'
+df.to_csv(wide_clean, index=False)
+print(wide_clean)
+
+# Save long tables
+for col, dfl in long_tables.items():
+    fname = 'survey_data_clean_' + col + '_long.csv'
+    dfl.to_csv(fname, index=False)
+    print(fname)
+
